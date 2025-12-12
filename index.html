@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D数据可视化 - 互动展示</title>
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js" onerror="loadPlotlyFallback()"></script>
+    <script src="https://d3js.org/d3.v7.min.js" onerror="console.warn('D3.js加载失败，部分功能可能受影响')"></script>
+    <script src="https://cdn.jsdelivr.net/npm/topojson@3" onerror="console.warn('TopoJSON加载失败，地图功能可能受影响')"></script>
+    <script>
+        // Plotly备用加载方案
+        function loadPlotlyFallback() {
+            console.warn('Plotly CDN加载失败，尝试备用源...');
+            const fallbackScript = document.createElement('script');
+            fallbackScript.src = 'https://unpkg.com/plotly.js@2.27.0/dist/plotly.min.js';
+            fallbackScript.onload = function() {
+                console.log('Plotly备用源加载成功');
+                // 重新初始化图表
+                if (typeof initializeCharts === 'function') {
+                    setTimeout(initializeCharts, 500);
+                }
+            };
+            fallbackScript.onerror = function() {
+                console.error('Plotly备用源也加载失败，图表功能将无法使用');
+                showErrorMessage('图表库加载失败，请检查网络连接');
+            };
+            document.head.appendChild(fallbackScript);
+        }
+        
+        // 显示错误信息
+        function showErrorMessage(message) {
+            const errorDiv = document.createElement('div');
+            errorDiv.style.cssText = `
+                position: fixed;
+                top: 20px;
+                right: 20px;
+                background: #ff6b6b;
+                color: white;
+                padding: 15px 20px;
+                border-radius: 8px;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+                z-index: 10000;
+                max-width: 300px;
+                font-family: Arial, sans-serif;
+            `;
+            errorDiv.textContent = message;
+            document.body.appendChild(errorDiv);
+            
+            setTimeout(() => {
+                if (errorDiv.parentNode) {
+                    errorDiv.parentNode.removeChild(errorDiv);
+                }
+            }, 5000);
+        }
+    </script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+        
+        header {
+            background: rgba(255, 255, 255, 0.95);
+            padding: 20px 0;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+            position: fixed;
+            width: 100%;
+            top: 0;
+            z-index: 1000;
+            backdrop-filter: blur(10px);
+        }
+        
+        h1 {
+            text-align: center;
+            color: #333;
+            font-size: 2.5em;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.1);
+        }
+        
+        nav {
+            background: rgba(255, 255, 255, 0.9);
+            padding: 15px 0;
+            position: sticky;
+            top: 100px;
+            z-index: 999;
+            backdrop-filter: blur(10px);
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        .nav-container {
+            max-width: 1200px;
+            margin: 0 auto;
+            display: flex;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 15px;
+            padding: 0 20px;
+        }
+        
+        .nav-btn {
+            padding: 10px 20px;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            color: white;
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(102, 126, 234, 0.3);
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .nav-btn:before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
+            transition: left 0.5s;
+        }
+        
+        .nav-btn:hover:before {
+            left: 100%;
+        }
+        
+        .nav-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(102, 126, 234, 0.4);
+        }
+        
+        .nav-btn.active {
+            background: linear-gradient(45deg, #764ba2, #667eea);
+            transform: scale(1.05);
+        }
+        
+        main {
+            max-width: 1400px;
+            margin: 140px auto 40px;
+            padding: 0 20px;
+        }
+        
+        .visualization-section {
+            display: none;
+            animation: fadeIn 0.6s ease-in-out;
+            margin-bottom: 40px;
+        }
+        
+        .visualization-section.active {
+            display: block;
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        .chart-container {
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 20px;
+            padding: 30px;
+            margin-bottom: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.1);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+        
+        .chart-title {
+            font-size: 1.8em;
+            color: #333;
+            margin-bottom: 20px;
+            text-align: center;
+            font-weight: 600;
+        }
+        
+        .chart-description {
+            font-size: 1.1em;
+            color: #666;
+            margin-bottom: 25px;
+            text-align: center;
+            line-height: 1.6;
+        }
+        
+        .chart-wrapper {
+            width: 100%;
+            height: 600px;
+            position: relative;
+            border-radius: 10px;
+            overflow: hidden;
+            background: linear-gradient(45deg, #f8f9fa, #e9ecef);
+            box-shadow: inset 0 2px 10px rgba(0,0,0,0.05);
+        }
+        
+        .controls {
+            background: rgba(255, 255, 255, 0.9);
+            border-radius: 15px;
+            padding: 20px;
+            margin-top: 20px;
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+            flex-wrap: wrap;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+        }
+        
+        .control-btn {
+            padding: 10px 20px;
+            background: linear-gradient(45deg, #28a745, #20c997);
+            color: white;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(40, 167, 69, 0.3);
+        }
+        
+        .control-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(40, 167, 69, 0.4);
+        }
+        
+        .control-btn.danger {
+            background: linear-gradient(45deg, #dc3545, #c82333);
+            box-shadow: 0 4px 15px rgba(220, 53, 69, 0.3);
+        }
+        
+        .control-btn.danger:hover {
+            box-shadow: 0 6px 20px rgba(220, 53, 69, 0.4);
+        }
+        
+        .slider-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background: rgba(255,255,255,0.8);
+            padding: 10px 15px;
+            border-radius: 10px;
+        }
+        
+        .slider {
+            width: 150px;
+            height: 6px;
+            border-radius: 3px;
+            background: #ddd;
+            outline: none;
+            -webkit-appearance: none;
+        }
+        
+        .slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            cursor: pointer;
+            box-shadow: 0 2px 10px rgba(102, 126, 234, 0.3);
+        }
+        
+        .slider::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            cursor: pointer;
+            box-shadow: 0 2px 10px rgba(102, 126, 234, 0.3);
+        }
+        
+        .info-panel {
+            background: rgba(255, 255, 255, 0.9);
+            border-radius: 15px;
+            padding: 20px;
+            margin-top: 20px;
+            border-left: 5px solid #667eea;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+        }
+        
+        .info-panel h3 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 1.3em;
+        }
+        
+        .info-panel p {
+            color: #666;
+            line-height: 1.6;
+            margin-bottom: 10px;
+        }
+        
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 15px;
+            margin-top: 15px;
+        }
+        
+        .stat-card {
+            background: linear-gradient(45deg, #f8f9fa, #e9ecef);
+            padding: 15px;
+            border-radius: 10px;
+            text-align: center;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+        }
+        
+        .stat-value {
+            font-size: 1.5em;
+            font-weight: bold;
+            color: #667eea;
+        }
+        
+        .stat-label {
+            font-size: 0.9em;
+            color: #666;
+            margin-top: 5px;
+        }
+        
+        footer {
+            background: rgba(255, 255, 255, 0.95);
+            padding: 20px 0;
+            text-align: center;
+            color: #666;
+            margin-top: 40px;
+            backdrop-filter: blur(10px);
+        }
+        
+        @media (max-width: 768px) {
+            h1 { font-size: 2em; }
+            .chart-wrapper { height: 400px; }
+            .nav-container { padding: 0 10px; }
+            .chart-container { padding: 20px; }
+        }
+        
+        .loading {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 400px;
+            font-size: 1.2em;
+            color: #667eea;
+        }
+        
+        .spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin-right: 15px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>3D数据可视化 - 互动展示</h1>
+    </header>
+    
+    <nav>
+        <div class="nav-container">
+            <button class="nav-btn active" onclick="showSection('stars-3d', this)">3D散点图 - 星星</button>
+            <button class="nav-btn" onclick="showSection('wireframe-surface', this)">3D线框图与曲面图</button>
+            <button class="nav-btn" onclick="showSection('twinkling-stars', this)">闪烁的星星动画</button>
+            <button class="nav-btn" onclick="showSection('sine-animation', this)">正弦波动画</button>
+            <button class="nav-btn" onclick="showSection('population-map', this)">人口分布地图</button>
+        </div>
+    </nav>
+    
+    <main>
+        <!-- 3D散点图 - 三维空间的星星 -->
+        <section id="stars-3d" class="visualization-section active">
+            <div class="chart-container">
+                <h2 class="chart-title">3D散点图 - 三维空间的星星</h2>
+                <p class="chart-description">展示三维空间中随机分布的星星，根据高度显示不同颜色</p>
+                <div id="stars-3d-chart" class="chart-wrapper"></div>
+                <div class="controls">
+                    <button class="control-btn" onclick="regenerateStars()">重新生成星星</button>
+                    <button class="control-btn" onclick="rotateStars()">旋转视角</button>
+                    <div class="slider-container">
+                        <label>星星数量:</label>
+                        <input type="range" class="slider" id="starCount" min="10" max="100" value="30">
+                        <span id="starCountValue">30</span>
+                    </div>
+                    <div class="slider-container">
+                        <label>星星大小:</label>
+                        <input type="range" class="slider" id="starSize" min="4" max="15" value="8">
+                        <span id="starSizeValue">8</span>
+                    </div>
+                </div>
+                <div class="info-panel">
+                    <h3>图表说明</h3>
+                    <p>这个3D散点图模拟了夜空中的星星分布。星星的颜色根据其z轴高度变化：</p>
+                    <ul>
+                        <li>黄色：z ≤ 10</li>
+                        <li>粉色：10 < z < 20</li>
+                        <li>青色：z ≥ 20</li>
+                    </ul>
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-value" id="totalStars">30</div>
+                            <div class="stat-label">星星总数</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="yellowStars">0</div>
+                            <div class="stat-label">黄色星星</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="pinkStars">0</div>
+                            <div class="stat-label">粉色星星</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="cyanStars">0</div>
+                            <div class="stat-label">青色星星</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <!-- 3D线框图与曲面图 -->
+        <section id="wireframe-surface" class="visualization-section">
+            <div class="chart-container">
+                <h2 class="chart-title">3D线框图与曲面图</h2>
+                <p class="chart-description">展示3D线框图和彩色曲面图的对比效果</p>
+                <div id="wireframe-surface-chart" class="chart-wrapper"></div>
+                <div class="controls">
+                    <button class="control-btn" onclick="switchToWireframe()">切换到线框图</button>
+                    <button class="control-btn" onclick="switchToSurface()">切换到曲面图</button>
+                    <button class="control-btn" onclick="switchToBoth()">显示两者</button>
+                    <div class="slider-container">
+                        <label>网格密度:</label>
+                        <input type="range" class="slider" id="gridDensity" min="10" max="50" value="25">
+                        <span id="gridDensityValue">25</span>
+                    </div>
+                </div>
+                <div class="info-panel">
+                    <h3>图表说明</h3>
+                    <p>这个图表展示了数学函数的3D可视化效果，使用正弦函数生成曲面数据：</p>
+                    <ul>
+                        <li><strong>线框图</strong>：显示3D曲面的网格结构，便于观察数据的拓扑关系</li>
+                        <li><strong>曲面图</strong>：使用颜色映射显示高度变化，视觉效果更加美观</li>
+                        <li><strong>混合模式</strong>：同时显示线框和曲面，结合两者的优点</li>
+                    </ul>
+                    <p><strong>技术原理</strong>：基于函数 z = sin(√(x² + y²)) 生成数据，使用Viridis颜色映射表示高度值。</p>
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-value">z = sin(r)</div>
+                            <div class="stat-label">数学公式</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="gridDensityDisplay">25×25</div>
+                            <div class="stat-label">网格密度</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">Viridis</div>
+                            <div class="stat-label">颜色映射</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">[-1, 1]</div>
+                            <div class="stat-label">Z轴范围</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <!-- 闪烁的星星动画 -->
+        <section id="twinkling-stars" class="visualization-section">
+            <div class="chart-container">
+                <h2 class="chart-title">3D闪烁星星动画</h2>
+                <p class="chart-description">模拟夜空中星星闪烁的效果</p>
+                <div id="twinkling-stars-chart" class="chart-wrapper"></div>
+                <div class="controls">
+                    <button class="control-btn" id="twinklePlay" onclick="toggleTwinkle()">开始闪烁</button>
+                    <button class="control-btn danger" onclick="resetTwinkle()">重置动画</button>
+                    <div class="slider-container">
+                        <label>闪烁速度:</label>
+                        <input type="range" class="slider" id="twinkleSpeed" min="500" max="3000" value="1000">
+                        <span id="twinkleSpeedValue">1000ms</span>
+                    </div>
+                    <div class="slider-container">
+                        <label>星星大小:</label>
+                        <input type="range" class="slider" id="twinkleStarSize" min="3" max="12" value="6">
+                        <span id="twinkleStarSizeValue">6</span>
+                    </div>
+                </div>
+                <div class="info-panel">
+                    <h3>图表说明</h3>
+                    <p>这个动画模拟了夜空中星星闪烁的效果，基于原代码中的固定星星位置：</p>
+                    <ul>
+                        <li><strong>固定位置</strong>：10颗星星的位置来自原代码的预设坐标</li>
+                        <li><strong>闪烁效果</strong>：星星在粉色和白色之间交替闪烁</li>
+                        <li><strong>3D空间</strong>：星星分布在三维空间中，可旋转观察</li>
+                        <li><strong>动画控制</strong>：可调节闪烁速度和星星大小</li>
+                    </ul>
+                    <p><strong>技术实现</strong>：使用JavaScript的setInterval函数实现定时动画，Plotly.js进行3D渲染。</p>
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-value">10</div>
+                            <div class="stat-label">固定星星数</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">粉色/白色</div>
+                            <div class="stat-label">闪烁颜色</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="twinkleSpeedDisplay">1000ms</div>
+                            <div class="stat-label">闪烁周期</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">3D散点</div>
+                            <div class="stat-label">图表类型</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <!-- 正弦波动画 -->
+        <section id="sine-animation" class="visualization-section">
+            <div class="chart-container">
+                <h2 class="chart-title">正弦波动画</h2>
+                <p class="chart-description">展示动态的正弦波形变化</p>
+                <div id="sine-animation-chart" class="chart-wrapper"></div>
+                <div class="controls">
+                    <button class="control-btn" id="sinePlay" onclick="toggleSine()">开始动画</button>
+                    <button class="control-btn danger" onclick="resetSine()">重置动画</button>
+                    <div class="slider-container">
+                        <label>动画速度:</label>
+                        <input type="range" class="slider" id="sineSpeed" min="10" max="100" value="50">
+                        <span id="sineSpeedValue">50</span>
+                    </div>
+                </div>
+                <div class="info-panel">
+                    <h3>图表说明</h3>
+                    <p>这个动画展示了正弦函数的动态变化，基于原代码的FuncAnimation实现：</p>
+                    <ul>
+                        <li><strong>函数原理</strong>：展示 y = sin(x + phase) 的波形变化</li>
+                        <li><strong>相位动画</strong>：通过连续改变相位值实现波形移动</li>
+                        <li><strong>平滑动画</strong>：使用requestAnimationFrame实现流畅效果</li>
+                        <li><strong>速度控制</strong>：可调节动画播放速度</li>
+                    </ul>
+                    <p><strong>数学基础</strong>：正弦函数是周期函数，广泛应用于物理学、工程学和信号处理中。</p>
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-value">y = sin(x)</div>
+                            <div class="stat-label">数学公式</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">200</div>
+                            <div class="stat-label">数据点数</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">[0, 20π]</div>
+                            <div class="stat-label">X轴范围</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">[-1, 1]</div>
+                            <div class="stat-label">Y轴范围</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <!-- 人口分布地图 -->
+        <section id="population-map" class="visualization-section">
+            <div class="chart-container">
+                <h2 class="chart-title">美国城镇人口分布地图</h2>
+                <p class="chart-description">展示2014年美国部分城镇的人口分布情况</p>
+                <div id="population-map-chart" class="chart-wrapper"></div>
+                <div class="controls">
+                    <button class="control-btn" onclick="loadPopulationData()">加载数据</button>
+                    <button class="control-btn" onclick="toggleMapType()">切换地图样式</button>
+                    <div class="slider-container">
+                        <label>城市数量:</label>
+                        <input type="range" class="slider" id="cityCount" min="100" max="1000" value="500">
+                        <span id="cityCountValue">500</span>
+                    </div>
+                </div>
+                <div class="info-panel">
+                    <h3>图表说明</h3>
+                    <p>这个地图展示了美国部分城镇的人口分布情况，基于2014年的城市数据：</p>
+                    <ul>
+                        <li><strong>地理范围</strong>：覆盖美国本土大部分地区（纬度23.41°-45.44°，经度-118.67°到-64.52°）</li>
+                        <li><strong>气泡表示</strong>：气泡大小表示城市人口数量</li>
+                        <li><strong>颜色映射</strong>：使用Viridis颜色方案表示人口密度</li>
+                        <li><strong>交互功能</strong>：支持地图样式切换和城市数量调整</li>
+                    </ul>
+                    <p><strong>数据说明</strong>：模拟了2014年美国城市人口数据，展示了人口分布的地理特征。</p>
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-value" id="cityCountDisplay">500</div>
+                            <div class="stat-label">显示城市数</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">2014年</div>
+                            <div class="stat-label">数据年份</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value">Viridis</div>
+                            <div class="stat-label">颜色方案</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="mapTypeDisplay">标准</div>
+                            <div class="stat-label">地图样式</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+    
+    <footer>
+        <p>基于数据可视化内容创建的互动网页 | 使用Plotly.js实现3D可视化</p>
+    </footer>
+    
+        <script>
+            // 初始化所有显示值 - 在visualization.js的DOMContentLoaded之前执行
+            (function() {
+                document.addEventListener('DOMContentLoaded', function() {
+                    // 等待一小段时间确保DOM完全加载
+                    setTimeout(() => {
+                        const elements = {
+                            'starSizeValue': '8',
+                            'twinkleStarSizeValue': '6',
+                            'gridDensityDisplay': '25×25',
+                            'twinkleSpeedDisplay': '1000ms',
+                            'cityCountDisplay': '500',
+                            'mapTypeDisplay': '标准'
+                        };
+                        
+                        Object.entries(elements).forEach(([id, value]) => {
+                            const element = document.getElementById(id);
+                            if (element) {
+                                element.textContent = value;
+                            }
+                        });
+                    }, 50);
+                });
+            })();
+        </script>
+        <script src="visualization.js"></script>
+    </body>
+</html>
